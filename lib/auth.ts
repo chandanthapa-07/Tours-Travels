@@ -1,51 +1,95 @@
 import { cookies } from "next/headers";
-import { promises as fs } from "fs";
-import path from "path";
 import crypto from "crypto";
-
-const USERS_FILE = path.join(process.cwd(), "data", "users.json");
+import { getDb, nowSec } from "@/lib/db";
 
 export type Role = "SUPER_ADMIN" | "ADMIN" | "STAFF" | "TRAVEL_AGENT" | "CUSTOMER";
 
-export type User = { id: string; name: string; email: string; passwordHash: string; role: Role };
+export type User = {
+  id: string;
+  name: string;
+  email: string;
+  passwordHash: string;
+  role: Role;
+  status: string;
+  phone: string | null;
+  address: string | null;
+  avatar: string | null;
+  createdAt: number;
+  updatedAt: number;
+};
 
-async function readUsers(): Promise<User[]> {
-  try {
-    const raw = await fs.readFile(USERS_FILE, "utf8");
-    return JSON.parse(raw);
-  } catch {
-    return [];
-  }
-}
-
-async function writeUsers(users: User[]) {
-  await fs.mkdir(path.dirname(USERS_FILE), { recursive: true });
-  await fs.writeFile(USERS_FILE, JSON.stringify(users, null, 2));
-}
+export type SafeUser = Omit<User, "passwordHash">;
 
 function hashPassword(password: string, salt: string) {
   return crypto.scryptSync(password, salt, 64).toString("hex");
 }
 
-export async function registerUser(name: string, email: string, password: string, role: Role = "CUSTOMER") {
-  const users = await readUsers();
-  if (users.find((u) => u.email === email)) throw new Error("Email already registered");
+export function toSafeUser(u: User): SafeUser {
+  const { passwordHash: _ph, ...rest } = u;
+  return rest;
+}
+
+export async function registerUser(
+  name: string,
+  email: string,
+  password: string,
+  role: Role = "CUSTOMER"
+): Promise<User> {
+  const db = getDb();
+  const existing = db.prepare("SELECT id FROM users WHERE email = ?").get(email);
+  if (existing) throw new Error("Email already registered");
   const salt = crypto.randomBytes(16).toString("hex");
   const passwordHash = `${salt}:${hashPassword(password, salt)}`;
-  const user: User = { id: crypto.randomUUID(), name, email, passwordHash, role };
-  users.push(user);
-  await writeUsers(users);
+  const now = nowSec();
+  const user: User = {
+    id: crypto.randomUUID(),
+    name,
+    email,
+    passwordHash,
+    role,
+    status: "ACTIVE",
+    phone: null,
+    address: null,
+    avatar: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+  db.prepare(
+    `INSERT INTO users (id,name,email,passwordHash,role,status,phone,address,avatar,createdAt,updatedAt)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?)`
+  ).run(
+    user.id,
+    user.name,
+    user.email,
+    user.passwordHash,
+    user.role,
+    user.status,
+    user.phone,
+    user.address,
+    user.avatar,
+    user.createdAt,
+    user.updatedAt
+  );
+  db.prepare(
+    "INSERT INTO notifications (userId,title,message,type,read,createdAt) VALUES (?,?,?,?,?,?)"
+  ).run(user.id, "Welcome to Bookingnear", "Your account is ready. Start exploring destinations and packages.", "WELCOME", 0, now);
   return user;
 }
 
 export async function verifyUser(email: string, password: string): Promise<User | null> {
-  const users = await readUsers();
-  const user = users.find((u) => u.email === email);
-  if (!user) return null;
-  const [salt, hash] = user.passwordHash.split(":");
+  const row = getDb().prepare("SELECT * FROM users WHERE email = ?").get(email) as User | undefined;
+  if (!row) return null;
+  if (row.status !== "ACTIVE") return null;
+  const [salt, hash] = row.passwordHash.split(":");
   const computed = hashPassword(password, salt);
+  if (hash.length !== computed.length) return null;
   if (!crypto.timingSafeEqual(Buffer.from(hash, "hex"), Buffer.from(computed, "hex"))) return null;
-  return user;
+  return row;
+}
+
+export async function getUserById(id: string): Promise<User | null> {
+  const row = getDb().prepare("SELECT * FROM users WHERE id = ?").get(id) as User | undefined;
+  return row ?? null;
 }
 
 export async function getSessionUser(): Promise<User | null> {
@@ -55,8 +99,9 @@ export async function getSessionUser(): Promise<User | null> {
   try {
     const decoded = Buffer.from(token, "base64").toString("utf8");
     const { id } = JSON.parse(decoded);
-    const users = await readUsers();
-    return users.find((u) => u.id === id) ?? null;
+    const user = await getUserById(id);
+    if (!user || user.status !== "ACTIVE") return null;
+    return user;
   } catch {
     return null;
   }
