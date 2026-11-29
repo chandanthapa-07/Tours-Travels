@@ -1,3 +1,4 @@
+export const instant = false;
 import { getSessionUser } from "@/lib/auth";
 import { logoutAction } from "@/app/actions";
 
