@@ -1,4 +1,4 @@
-import { getDb, nowSec } from "@/lib/db";
+import { getDb, nowSec } from "./db";
 
 export function logAudit(
   actorId: string | null,

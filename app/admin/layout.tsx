@@ -17,6 +17,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
     { href: "/admin/messages", label: "Messages", icon: "message" },
     { href: "/admin/content", label: "Website Content", icon: "image" },
     { href: "/admin/reports", label: "Reports", icon: "chart" },
+    { href: "/admin/audit", label: "Audit Logs", icon: "settings" },
   ];
   return (
     <PortalShell items={items} userName={user.name} roleLabel={user.role === "SUPER_ADMIN" ? "Super Admin" : "Admin"}>

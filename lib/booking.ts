@@ -1,6 +1,7 @@
 import crypto from "crypto";
-import { getDb, nowSec } from "@/lib/db";
-import { logAudit, createNotification } from "@/lib/audit";
+import { getDb, nowSec } from "./db";
+import { logAudit, createNotification } from "./audit";
+import { emailTemplates, notifyEmail } from "./email";
 
 export type CreateBookingInput = {
   customerId: string;
@@ -104,7 +105,7 @@ export function createBooking(input: CreateBookingInput): BookingResult {
       "INSERT INTO bookingStatusHistory (bookingId,status,note,changedBy,createdAt) VALUES (?,?,?,?,?)"
     ).run(id, "PENDING", "Booking request created", input.customerId, now);
     db.exec("COMMIT");
-  } catch (e) {
+  } catch {
     db.exec("ROLLBACK");
     return { ok: false, error: "Could not create booking. Please try again." };
   }
@@ -116,6 +117,11 @@ export function createBooking(input: CreateBookingInput): BookingResult {
     "BOOKING_CREATED"
   );
   logAudit(input.customerId, "booking.create", "booking", id, { reference, total });
+  void notifyEmail(
+    input.contactEmail,
+    emailTemplates.bookingReceived(input.contactName || "there", reference),
+    input.customerId
+  );
   return { ok: true, bookingId: id, reference, totalPricePaise: total };
 }
 
@@ -152,5 +158,12 @@ export function changeBookingStatus(
     "BOOKING_STATUS"
   );
   logAudit(actorId, "booking.status", "booking", bookingId, { status, note });
+  const cust = db.prepare("SELECT name, email FROM users WHERE id = ?").get(booking.customerId) as
+    | { name: string; email: string }
+    | undefined;
+  const ref = (db.prepare("SELECT reference FROM bookings WHERE id = ?").get(bookingId) as { reference: string } | undefined)?.reference;
+  if (cust && ref) {
+    void notifyEmail(cust.email, emailTemplates.bookingStatus(cust.name, ref, status), actorId);
+  }
   return true;
 }

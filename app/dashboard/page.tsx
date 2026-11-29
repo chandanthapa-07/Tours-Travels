@@ -123,7 +123,7 @@ export default async function DashboardPage() {
             {unread > 0 && <span className="rounded-full bg-brand px-2 py-0.5 text-xs font-semibold text-white">{unread} new</span>}
           </div>
           {notifications.length === 0 ? (
-            <p className="py-8 text-center text-sm text-muted">You're all caught up.</p>
+            <p className="py-8 text-center text-sm text-muted">You are all caught up.</p>
           ) : (
             <ul className="space-y-3">
               {notifications.map((n) => (

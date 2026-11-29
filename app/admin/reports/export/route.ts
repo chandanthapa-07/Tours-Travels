@@ -1,3 +1,4 @@
+import type { NextRequest } from "next/server";
 import { getDb } from "@/lib/db";
 import { requireAdmin } from "@/lib/roles";
 
@@ -8,14 +9,9 @@ function csvCell(v: unknown) {
   return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
-export async function GET({
-  searchParams,
-}: {
-  searchParams: Promise<{ range?: string }>;
-}) {
+export async function GET(request: NextRequest) {
   await requireAdmin();
-  const sp = await searchParams;
-  const range = sp.range || "30";
+  const range = request.nextUrl.searchParams.get("range") || "30";
   const days = range === "all" ? null : parseInt(range, 10);
   const since = days ? Math.floor(Date.now() / 1000) - days * 86400 : 0;
   const db = getDb();

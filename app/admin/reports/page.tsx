@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { getDb } from "@/lib/db";
+import { getDb, nowSec } from "@/lib/db";
 import { requireAdmin } from "@/lib/roles";
 import { formatNpr } from "@/lib/money";
 
@@ -10,7 +10,7 @@ export default async function AdminReportsPage({ searchParams }: { searchParams:
   const sp = await searchParams;
   const range = sp.range || "30";
   const days = range === "all" ? null : parseInt(range, 10);
-  const since = days ? Math.floor(Date.now() / 1000) - days * 86400 : 0;
+  const since = days ? nowSec() - days * 86400 : 0;
   const db = getDb();
 
   const byStatus = db.prepare("SELECT status, COUNT(*) c FROM bookings WHERE createdAt >= ? GROUP BY status").all(since) as { status: string; c: number }[];

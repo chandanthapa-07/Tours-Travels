@@ -1,6 +1,6 @@
 import { cookies } from "next/headers";
 import crypto from "crypto";
-import { getDb, nowSec } from "@/lib/db";
+import { getDb, nowSec } from "./db";
 
 export type Role = "SUPER_ADMIN" | "ADMIN" | "STAFF" | "TRAVEL_AGENT" | "CUSTOMER";
 
@@ -25,7 +25,8 @@ function hashPassword(password: string, salt: string) {
 }
 
 export function toSafeUser(u: User): SafeUser {
-  const { passwordHash: _ph, ...rest } = u;
+  const { passwordHash, ...rest } = u;
+  void passwordHash;
   return rest;
 }
 

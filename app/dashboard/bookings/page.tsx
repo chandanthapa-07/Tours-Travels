@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { getDb } from "@/lib/db";
 import { requireRole } from "@/lib/roles";
-import { cancelBookingAction } from "@/app/dashboard/actions";
+import { cancelBookingAction, submitReviewAction } from "@/app/dashboard/actions";
 import { formatDate, formatNpr } from "@/lib/money";
 
 export const instant = false;
@@ -65,9 +65,20 @@ export default async function BookingsPage({
           Cancellation request submitted.
         </div>
       )}
+      {sp.ok === "review" && (
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">
+          Thank you — your review has been submitted for moderation.
+        </div>
+      )}
       {sp.error && (
         <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-          {sp.error === "forbidden" ? "You cannot modify this booking." : "This booking cannot be cancelled."}
+          {sp.error === "forbidden"
+            ? "You cannot modify this booking."
+            : sp.error === "alreadyreviewed"
+            ? "You have already reviewed this booking."
+            : sp.error === "notreviewable"
+            ? "This booking is not eligible for review yet."
+            : "This booking cannot be cancelled."}
         </div>
       )}
 
@@ -128,6 +139,23 @@ export default async function BookingsPage({
                     <button type="submit" className="btn-outline rounded-full border border-red-200 px-4 py-2 text-sm font-semibold text-red-600 hover:bg-red-50">
                       Request cancellation
                     </button>
+                  </form>
+                )}
+
+                {["CONFIRMED", "COMPLETED"].includes(b.status) && (
+                  <form action={submitReviewAction} className="mt-4 flex flex-wrap items-end gap-2 border-t border-line pt-4">
+                    <input type="hidden" name="bookingId" value={b.id} />
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-ink">Rating</label>
+                      <select name="rating" className="rounded-lg border border-line bg-white px-2.5 py-1.5 text-sm text-ink">
+                        {[5, 4, 3, 2, 1].map((n) => <option key={n} value={n}>{n} star{n > 1 ? "s" : ""}</option>)}
+                      </select>
+                    </div>
+                    <div className="flex-1">
+                      <label className="mb-1 block text-xs font-semibold text-ink">Review</label>
+                      <input name="comment" placeholder="Share your experience" className="w-full rounded-lg border border-line bg-white px-2.5 py-1.5 text-sm text-ink" />
+                    </div>
+                    <button className="btn-primary rounded-lg bg-brand px-4 py-1.5 text-sm font-semibold text-white">Submit review</button>
                   </form>
                 )}
               </div>

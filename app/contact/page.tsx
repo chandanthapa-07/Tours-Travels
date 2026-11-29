@@ -7,6 +7,7 @@ import Reveal from "@/components/Reveal";
 import Icon from "@/components/Icon";
 
 export const metadata: Metadata = { title: "Contact" };
+export const instant = false;
 
 const details = [
   {

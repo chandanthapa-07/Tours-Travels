@@ -145,3 +145,26 @@ export async function markNotificationsReadAction(fd: FormData) {
   }
   revalidatePath("/dashboard/notifications");
 }
+
+export async function submitReviewAction(fd: FormData) {
+  const user = await requireUser();
+  const bookingId = str(fd, "bookingId");
+  const rating = Math.min(5, Math.max(1, parseInt(str(fd, "rating") || "5", 10)));
+  const comment = str(fd, "comment");
+  const db = getDb();
+  const booking = db.prepare("SELECT customerId, status FROM bookings WHERE id = ?").get(bookingId) as
+    | { customerId: string; status: string }
+    | undefined;
+  if (!booking || booking.customerId !== user.id) redirect("/dashboard/bookings?error=forbidden");
+  if (!["CONFIRMED", "COMPLETED"].includes(booking.status)) {
+    redirect("/dashboard/bookings?error=notreviewable");
+  }
+  const existing = db.prepare("SELECT id FROM reviews WHERE bookingId = ? AND customerId = ?").get(bookingId, user.id);
+  if (existing) redirect("/dashboard/bookings?error=alreadyreviewed");
+  db.prepare(
+    "INSERT INTO reviews (id,customerId,bookingId,rating,comment,status,featured,createdAt) VALUES (?,?,?,?,?,?,?,?)"
+  ).run(crypto.randomUUID(), user.id, bookingId, rating, comment || null, "PENDING", 0, nowSec());
+  logAudit(user.id, "review.create", "review", bookingId, { rating });
+  revalidatePath("/dashboard/bookings");
+  redirect("/dashboard/bookings?ok=review");
+}

@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation";
-import { getSessionUser, type Role, type User } from "@/lib/auth";
+import { getSessionUser, type Role, type User } from "./auth";
 
 const ADMIN_ROLES: Role[] = ["SUPER_ADMIN", "ADMIN"];
 const STAFF_ROLES: Role[] = ["SUPER_ADMIN", "ADMIN", "STAFF"];

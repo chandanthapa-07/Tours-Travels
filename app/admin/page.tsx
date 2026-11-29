@@ -1,7 +1,7 @@
 import Link from "next/link";
-import { getDb } from "@/lib/db";
+import { getDb, nowSec } from "@/lib/db";
 import { requireAdmin } from "@/lib/roles";
-import { formatNpr, formatDate } from "@/lib/money";
+import { formatNpr } from "@/lib/money";
 
 export const instant = false;
 
@@ -24,7 +24,7 @@ export default async function AdminDashboard({
   const sp = await searchParams;
   const range = sp.range || "30";
   const days = range === "all" ? null : parseInt(range, 10);
-  const since = days ? Math.floor(Date.now() / 1000) - days * 86400 : 0;
+  const since = days ? nowSec() - days * 86400 : 0;
   const db = getDb();
 
   const one = (sql: string, ...params: unknown[]) => (db.prepare(sql).get(...params) as { c: number }).c;
