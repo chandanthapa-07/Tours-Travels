@@ -1,7 +1,10 @@
 "use server";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
+import crypto from "crypto";
 import { registerUser, verifyUser, createSessionToken } from "@/lib/auth";
+import { getDb, nowSec } from "@/lib/db";
+import { logAudit } from "@/lib/audit";
 
 export async function loginAction(formData: FormData) {
   const email = String(formData.get("email") || "");
@@ -31,4 +34,20 @@ export async function logoutAction() {
   const cookieStore = await cookies();
   cookieStore.delete("session");
   redirect("/");
+}
+
+export async function submitContactAction(formData: FormData) {
+  const name = String(formData.get("name") || "").trim();
+  const email = String(formData.get("email") || "").trim();
+  const subject = String(formData.get("subject") || "").trim();
+  const message = String(formData.get("message") || "").trim();
+  if (!name || !email || !message) redirect("/contact?error=1");
+  const id = crypto.randomUUID();
+  getDb()
+    .prepare(
+      "INSERT INTO contactEnquiries (id,name,email,subject,message,status,createdAt) VALUES (?,?,?,?,?,?,?)"
+    )
+    .run(id, name, email, subject || null, message, "PENDING", nowSec());
+  logAudit(null, "contact.create", "contactEnquiry", id);
+  redirect("/contact?sent=1");
 }

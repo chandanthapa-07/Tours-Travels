@@ -26,7 +26,12 @@ const details = [
   },
 ];
 
-export default function ContactPage() {
+export default async function ContactPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ sent?: string; error?: string }>;
+}) {
+  const sp = await searchParams;
   return (
     <div className="flex min-h-screen flex-col bg-background">
       <Navbar />
@@ -41,6 +46,16 @@ export default function ContactPage() {
 
         <section className="section-padding">
           <div className="container-width grid gap-10 lg:grid-cols-5">
+            {sp.sent && (
+              <div className="lg:col-span-5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">
+                Thank you — your message has been received. Our team will reply soon.
+              </div>
+            )}
+            {sp.error && (
+              <div className="lg:col-span-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+                Please fill in your name, email and message.
+              </div>
+            )}
             <div className="lg:col-span-2">
               <Reveal>
                 <h2 className="text-2xl font-bold text-ink sm:text-3xl">
