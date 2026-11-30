@@ -23,10 +23,13 @@ function hmacVerify(payload: string, signature: string, secret: string): boolean
  */
 export async function initiatePayment(
   gateway: Gateway,
-  reference: string,
-  amountPaise: number,
-  returnUrl: string
+  _reference: string,
+  _amountPaise: number,
+  _returnUrl: string
 ): Promise<InitiationResult> {
+  void _reference;
+  void _amountPaise;
+  void _returnUrl;
   switch (gateway) {
     case "ESEWA": {
       const key = process.env.ESEWA_MERCHANT_KEY;

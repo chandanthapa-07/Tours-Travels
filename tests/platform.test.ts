@@ -11,9 +11,9 @@ process.env.SEED_ADMIN_EMAIL = "admin@test.local";
 process.env.SEED_ADMIN_PASSWORD = "secret123";
 process.env.SEED_ADMIN_NAME = "Test Admin";
 
-let db: any;
-let money: any;
-let booking: any;
+let db: typeof import("../lib/db");
+let money: typeof import("../lib/money");
+let booking: typeof import("../lib/booking");
 
 before(async () => {
   db = await import("../lib/db");

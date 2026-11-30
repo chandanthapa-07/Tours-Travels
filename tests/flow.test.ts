@@ -7,9 +7,9 @@ import path from "node:path";
 const dir = mkdtempSync(path.join(tmpdir(), "bn-flow-"));
 process.env.DB_PATH = path.join(dir, "flow.db");
 
-let db: any;
-let auth: any;
-let booking: any;
+let db: typeof import("../lib/db");
+let auth: typeof import("../lib/auth");
+let booking: typeof import("../lib/booking");
 
 before(async () => {
   db = await import("../lib/db");

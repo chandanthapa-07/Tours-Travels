@@ -2,7 +2,7 @@ import { getDb } from "@/lib/db";
 import { requireRole } from "@/lib/roles";
 import { staffUpdateStatusAction } from "@/app/staff/actions";
 import { BOOKING_STATUSES } from "@/lib/booking";
-import { formatDate, formatNpr } from "@/lib/money";
+import { formatNpr } from "@/lib/money";
 
 export const instant = false;
 
