@@ -1,5 +1,6 @@
 "use client";
 
+import type { DocumentData } from "firebase/firestore";
 import {
   collection,
   doc,
@@ -79,7 +80,7 @@ export function subscribePackages(
       where("archived", "==", 0)
     ),
     (snap) => {
-      const packages = fromSnapshot(snap, (id, data) => ({ id, ...data }) as PackageDoc);
+      const packages = fromSnapshot(snap, (id, data) => ({ id, ...data }) as unknown as PackageDoc);
       const signature = packages.map((p) => `${p.id}:${p.updatedAt}`).join("|");
       if (signature === lastSignature) return;
       lastSignature = signature;
@@ -110,7 +111,7 @@ export function subscribeCustomerBookings(
   const unsubscribe = onSnapshot(
     query(collection(getFirestoreDb(), BOOKINGS_COLLECTION), where("customerId", "==", customerId)),
     (snap) => {
-      const bookings = fromSnapshot(snap, (id, data) => ({ id, ...data }) as BookingDoc);
+      const bookings = fromSnapshot(snap, (id, data) => ({ id, ...data }) as unknown as BookingDoc);
       const signature = bookings.map((b) => `${b.id}:${b.status}:${b.updatedAt}`).join("|");
       if (signature === lastSignature) return;
       lastSignature = signature;
@@ -129,7 +130,7 @@ export function subscribeBooking(
   const unsubscribe = onSnapshot(
     doc(getFirestoreDb(), BOOKINGS_COLLECTION, bookingId),
     (snap) => {
-      if (snap.exists()) onChange({ id: snap.id, ...snap.data() } as BookingDoc);
+      if (snap.exists()) onChange({ id: snap.id, ...snap.data() } as unknown as BookingDoc);
       else onChange(null);
     },
     onError ?? (() => {})
