@@ -5,8 +5,8 @@ declare module "node:sqlite" {
   }
   export interface Statement {
     run(...params: unknown[]): StatementResultingChanges;
-    get(...params: unknown[]): unknown;
-    all(...params: unknown[]): unknown[];
+    get<T = unknown>(...params: unknown[]): T | undefined;
+    all<T = unknown>(...params: unknown[]): T[];
   }
   export class DatabaseSync {
     constructor(path: string);
