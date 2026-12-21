@@ -4,11 +4,15 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import crypto from "crypto";
 import { getDb, nowSec } from "@/lib/db";
-import { firebaseConfig, initializeFirebase, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail, getIdToken } from "@/lib/firebase";
 import { requireAdmin, requireRole } from "@/lib/roles";
 import { changeBookingStatus } from "@/lib/booking";
 import { logAudit, createNotification } from "@/lib/audit";
 import { toPaise } from "@/lib/money";
+import {
+  createPackage as fsoCreatePackage,
+  updatePackage as fsoUpdatePackage,
+  type PackageDoc,
+} from "@/lib/firestore-service";
 
 function str(fd: FormData, key: string) {
   return String(fd.get(key) || "").trim();
@@ -123,6 +127,42 @@ export async function savePackageAction(fd: FormData) {
     ).run(id, ...fields, now, now);
     logAudit(user.id, "package.create", "package", id);
   }
+  // Mirror to Firestore so real-time listeners update the website/Android.
+  try {
+    const pkg = db.prepare("SELECT * FROM packages WHERE id = ?").get(id) as Record<string, unknown>;
+    const firestoreFields: Record<string, unknown> = {
+      name: pkg.name,
+      slug: pkg.slug,
+      destinationId: pkg.destinationId ?? null,
+      shortDescription: pkg.shortDescription ?? null,
+      description: pkg.description ?? null,
+      coverImage: pkg.coverImage ?? "/images/pkg-kathmandu.jpg",
+      durationDays: Number(pkg.durationDays ?? 1),
+      durationNights: Number(pkg.durationNights ?? 0),
+      adultPricePaise: pkg.adultPricePaise != null ? Number(pkg.adultPricePaise) : null,
+      childPricePaise: pkg.childPricePaise != null ? Number(pkg.childPricePaise) : null,
+      currency: pkg.currency ?? "NPR",
+      maxParticipants: pkg.maxParticipants != null ? Number(pkg.maxParticipants) : null,
+      minParticipants: pkg.minParticipants != null ? Number(pkg.minParticipants) : null,
+      accommodation: pkg.accommodation ?? null,
+      transportation: pkg.transportation ?? null,
+      meals: pkg.meals ?? null,
+      inclusions: pkg.inclusions ?? null,
+      exclusions: pkg.exclusions ?? null,
+      itinerary: pkg.itinerary ?? null,
+      cancellationPolicy: pkg.cancellationPolicy ?? null,
+      featured: Number(pkg.featured ?? 0),
+      published: Number(pkg.published ?? 1),
+      archived: 0,
+      sqliteId: id,
+    };
+    if (exists) await fsoUpdatePackage(user, id, firestoreFields as Partial<PackageDoc>);
+    else await fsoCreatePackage(user, { ...firestoreFields, id } as Parameters<typeof fsoCreatePackage>[1]);
+  } catch (e) {
+    // Firestore sync is best-effort for legacy SQLite rows; log and continue so
+    // the existing SQLite functionality is never broken.
+    console.error("[firestore] package sync failed for", id, e);
+  }
   revalidatePath("/admin/packages");
   back("/admin/packages", { ok: "saved" });
 }
@@ -156,7 +196,21 @@ export async function updateBookingStatusAction(fd: FormData) {
   const id = str(fd, "bookingId");
   const status = str(fd, "status");
   const note = str(fd, "note");
-  if (changeBookingStatus(id, status, user.id, note || undefined)) {
+  const changed = changeBookingStatus(id, status, user.id, note || undefined);
+  if (changed) {
+    // Mirror the status transition to Firestore for real-time customer dashboards.
+    try {
+      // Privileged enforcement is already applied by requireAdmin above.
+      const { getFirestoreDb } = await import("@/lib/firebase");
+      const { doc, updateDoc, serverTimestamp } = await import("firebase/firestore");
+      await updateDoc(doc(getFirestoreDb(), "bookings", id), {
+        status,
+        updatedAt: serverTimestamp(),
+        adminNote: note ?? null,
+      }).catch(() => undefined);
+    } catch (e) {
+      console.error("[firestore] booking status sync failed for", id, e);
+    }
     revalidatePath("/admin/bookings");
     back("/admin/bookings", { ok: "status" });
   }

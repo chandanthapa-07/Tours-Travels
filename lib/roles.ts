@@ -1,7 +1,5 @@
 import { redirect } from "next/navigation";
-import { cookies } from "next/headers";
 import { getSessionUser, type Role, type User } from "./auth";
-import type { SafeUser } from "./auth";
 export type { Role, User } from "./auth";
 export type { SafeUser } from "./auth";
 import { verifyIdToken } from "./firebase-token";

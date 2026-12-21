@@ -20,17 +20,6 @@ export class AuthVerificationError extends Error {
 
 let app: FirebaseApp | null = null;
 
-function getServerApp(): FirebaseApp {
-  if (app) return app;
-  if (!config.apiKey || !config.projectId) {
-    throw new AuthVerificationError(
-      "Firebase API key / project id are not configured for server verification."
-    );
-  }
-  app = getApps().length ? getApps()[0] : initializeApp({ apiKey: config.apiKey, projectId: config.projectId }, "server");
-  return app;
-}
-
 /**
  * Verify a Firebase ID token. Returns decoded claims or null.
  * Throws AuthVerificationError on misconfiguration.

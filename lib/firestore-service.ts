@@ -14,7 +14,6 @@ import {
   type DocumentData,
 } from "firebase/firestore";
 import { getFirestoreDb } from "./firebase";
-import { requireRole } from "./roles";
 import type { Role, SafeUser } from "./roles";
 import { verifyIdToken } from "./firebase-token";
 
@@ -65,13 +64,6 @@ function assertAdmin(user: SafeUser): void {
 function assertStaff(user: SafeUser): void {
   if (!["SUPER_ADMIN", "ADMIN", "STAFF"].includes(user.role)) throw new ForbiddenError("Staff only.");
 }
-function assertAdminOrStaff(user: SafeUser): void {
-  if (!["SUPER_ADMIN", "ADMIN", "STAFF"].includes(user.role)) throw new ForbiddenError("Not authorized.");
-}
-function assertStaffOrAgentAdmin(user: SafeUser): void {
-  if (!["SUPER_ADMIN", "ADMIN", "STAFF"].includes(user.role)) throw new ForbiddenError("Not authorized.");
-}
-
 export class NotFoundError extends Error {
   constructor(message = "Not found") {
     super(message);
@@ -219,9 +211,13 @@ export function buildPackageFields(input: {
   return fields;
 }
 
+export type CreatePackageInput = Parameters<typeof buildPackageFields>[0] & {
+  idempotencyKey?: string | null;
+};
+
 export async function createPackage(
   user: SafeUser,
-  input: Parameters<typeof buildPackageFields>[0] & { idempotencyKey?: string | null }
+  input: CreatePackageInput
 ): Promise<{ id: string; slug: string }> {
   assertAdmin(user);
   if (!input.name) throw new ValidationError("Package name is required.");

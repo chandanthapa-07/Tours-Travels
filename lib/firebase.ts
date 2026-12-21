@@ -1,6 +1,6 @@
 import { initializeApp, getApps, getApp, type FirebaseApp } from "firebase/app";
 import { getAuth, initializeAuth, type Auth, type User } from "firebase/auth";
-import { getFirestore, initializeFirestore, type Firestore } from "firebase/firestore";
+import { initializeFirestore, type Firestore } from "firebase/firestore";
 
 export const firebaseConfig = {
   apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
@@ -88,8 +88,9 @@ export async function signInWithEmailAndPassword(
     const { signInWithEmailAndPassword: fbSignIn } = await import("firebase/auth");
     const cred = await fbSignIn(getFirebaseAuth(), email, password);
     return { user: cred.user, error: null };
-  } catch (error: any) {
-    return { user: null, error: error?.message || "Sign in failed" };
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : "Unknown error";
+    return { user: null, error: message || "Sign in failed" };
   }
 }
 
@@ -103,8 +104,9 @@ export async function createUserWithEmailAndPassword(
     const cred = await fbCreate(getFirebaseAuth(), email, password);
     if (displayName) await updateProfile(cred.user, { displayName });
     return { user: cred.user, error: null };
-  } catch (error: any) {
-    return { user: null, error: error?.message || "Registration failed" };
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : "Unknown error";
+    return { user: null, error: message || "Registration failed" };
   }
 }
 
@@ -113,8 +115,9 @@ export async function signOut(): Promise<{ success: boolean; error: string | nul
     const { signOut: fbSignOut } = await import("firebase/auth");
     await fbSignOut(getFirebaseAuth());
     return { success: true, error: null };
-  } catch (error: any) {
-    return { success: false, error: error?.message || "Sign out failed" };
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : "Unknown error";
+    return { success: false, error: message || "Sign out failed" };
   }
 }
 
@@ -123,8 +126,9 @@ export async function sendPasswordResetEmail(email: string): Promise<{ success: 
     const { sendPasswordResetEmail: fbReset } = await import("firebase/auth");
     await fbReset(getFirebaseAuth(), email);
     return { success: true, error: null };
-  } catch (error: any) {
-    return { success: false, error: error?.message || "Password reset failed" };
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : "Unknown error";
+    return { success: false, error: message || "Password reset failed" };
   }
 }
 
@@ -133,8 +137,9 @@ export async function getIdToken(): Promise<{ token: string | null; error: strin
     const u = getFirebaseAuth().currentUser;
     if (!u) return { token: null, error: "No authenticated user" };
     return { token: await u.getIdToken(), error: null };
-  } catch (error: any) {
-    return { token: null, error: error?.message || "Token error" };
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : "Unknown error";
+    return { token: null, error: message || "Token error" };
   }
 }
 

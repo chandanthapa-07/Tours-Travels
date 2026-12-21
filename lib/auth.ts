@@ -2,14 +2,15 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import crypto from "crypto";
 import { getDb, nowSec } from "./db";
+import { initializeFirebase } from "./firebase";
 import {
-  initializeFirebase,
-  signInWithEmailAndPassword,
-  createUserWithEmailAndPassword,
-  signOut,
-  sendPasswordResetEmail,
-  getIdToken,
-} from "./firebase";
+  createSessionToken,
+  verifySessionToken,
+  sessionCookieOptions,
+  SessionError,
+  SESSION_MAX_AGE_SECONDS,
+} from "./session";
+import { CSRF_COOKIE, CSRF_HEADER, verifyCsrf, issueCsrfCookie } from "./csrf";
 
 export type Role = "SUPER_ADMIN" | "ADMIN" | "STAFF" | "TRAVEL_AGENT" | "CUSTOMER";
 
@@ -75,83 +76,6 @@ export interface AuthState {
   status: AuthStatus;
   user: FirebaseUser | null;
   loading: boolean;
-}
-
-/**
- * Sign in with email and password using Firebase
- * @param email User email
- * @param password User password
- * @returns User credential or error
- */
-export async function signInWithFirebase(
-  email: string,
-  password: string
-): Promise<{ user: FirebaseUser | null; error: string | null }> {
-  try {
-    const result = await signInWithEmailAndPassword(email, password);
-    return result;
-  } catch (error: any) {
-    return { user: null, error: error.message || "Firebase sign in failed" };
-  }
-}
-
-/**
- * Sign up with email and password using Firebase
- * @param email User email
- * @param password User password
- * @param displayName User display name
- * @returns User credential or error
- */
-export async function registerWithFirebase(
-  email: string,
-  password: string,
-  displayName?: string
-): Promise<{ user: FirebaseUser | null; error: string | null }> {
-  try {
-    const result = await createUserWithEmailAndPassword(email, password, displayName);
-    return result;
-  } catch (error: any) {
-    return { user: null, error: error.message || "Firebase registration failed" };
-  }
-}
-
-/**
- * Sign out current user from Firebase
- */
-export async function firebaseSignOut(): Promise<{ success: boolean; error: string | null }> {
-  try {
-    const result = await signOut();
-    return { success: result.success, error: result.error };
-  } catch (error: any) {
-    return { success: false, error: error.message || "Firebase sign out failed" };
-  }
-}
-
-/**
- * Send password reset email using Firebase
- * @param email User email
- */
-export async function firebaseSendPasswordResetEmail(
-  email: string
-): Promise<{ success: boolean; error: string | null }> {
-  try {
-    const result = await sendPasswordResetEmail(email);
-    return { success: result.success, error: result.error };
-  } catch (error: any) {
-    return { success: false, error: error.message || "Firebase password reset failed" };
-  }
-}
-
-/**
- * Get current user ID token from Firebase
- */
-export async function firebaseGetIdToken(): Promise<{ token: string | null; error: string | null }> {
-  try {
-    const result = await getIdToken();
-    return { token: result.token, error: result.error };
-  } catch (error: any) {
-    return { token: null, error: error.message || "Firebase get token failed" };
-  }
 }
 
 export async function registerUser(
@@ -228,24 +152,29 @@ export async function getUserById(id: string): Promise<User | null> {
 
 export async function getSessionUser(): Promise<User | null> {
   const cookieStore = await cookies();
-  const token = cookieStore.get("session")?.value;
+  const token = cookieStore.get(SESSION_COOKIE)?.value;
   if (!token) return null;
 
-  try {
-    const decoded = Buffer.from(token, "base64").toString("utf8");
-    const { id } = JSON.parse(decoded);
-    // Try SQLite first
-    const user = await getUserById(id);
-    if (user && user.status === "ACTIVE") return user;
+  const result = verifySessionToken(token);
+  if (!result.ok) return null;
 
-    return null;
-  } catch {
-    return null;
-  }
+  // Resolve the user and the CURRENT role from SQLite. The cookie carries no
+  // trusted role data, so role changes/disabled accounts take effect immediately.
+  const user = await getUserById(result.userId);
+  if (!user || user.status !== "ACTIVE") return null;
+  return user;
 }
 
-export function createSessionToken(user: User) {
-  return Buffer.from(JSON.stringify({ id: user.id, role: user.role })).toString("base64");
+/**
+ * Create a signed, expiring session cookie value. The role is intentionally
+ * NOT included: authorization always re-reads the role from SQLite.
+ */
+export function createSessionToken(user: User): string {
+  return createSessionTokenForUserId(user.id);
+}
+
+export function createSessionTokenForUserId(userId: string): string {
+  return createSessionToken(userId);
 }
 
 /**
@@ -342,7 +271,7 @@ export async function loginAction(formData: FormData) {
   }
 
   const cookieStore = await cookies();
-  cookieStore.set("session", createSessionToken(user), { httpOnly: true, path: "/" });
+  cookieStore.set("session", createSessionToken(user), sessionCookieOptions());
 
   // Redirect based on role
   if (user.role === "CUSTOMER") {
@@ -372,42 +301,14 @@ export async function registerAction(formData: FormData) {
     redirect("/register?error=1");
   }
 
-  // Try registration (SQLite first, then Firebase)
+  // Registration is SQLite-only (authoritative identity store).
   try {
     const user = await registerUser(name, email, password);
     const cookieStore = await cookies();
     cookieStore.set("session", createSessionToken(user), { httpOnly: true, path: "/" });
     redirect("/dashboard");
-  } catch (error: any) {
-    // If SQLite registration fails, try Firebase
-    try {
-      const firebaseResult = await registerWithFirebase(email, password, name);
-      if (firebaseResult.user) {
-        // Create user in SQLite for consistency
-        try {
-          await registerUser(name, email, password);
-        } catch {}
-        const cookieStore = await cookies();
-        cookieStore.set("session", createSessionToken({
-          id: crypto.randomUUID(),
-          name,
-          email,
-          passwordHash: "",
-          role: "ADMIN",
-          status: "ACTIVE",
-          phone: null,
-          address: null,
-          avatar: null,
-          createdAt: Date.now() / 1000,
-          updatedAt: Date.now() / 1000,
-        } as User), { httpOnly: true, path: "/" });
-        redirect("/admin");
-      } else {
-        redirect("/register?error=1");
-      }
-    } catch (firebaseError: any) {
-      redirect("/register?error=1");
-    }
+  } catch {
+    redirect("/register?error=1");
   }
 }
 
@@ -417,11 +318,21 @@ export async function registerAction(formData: FormData) {
 export async function logoutAction() {
   "use server";
 
-  // Firebase clients must also call signOut() in their own session; the
-  // server cookie is authoritative for website sessions.
-
-  // Clear session cookie
   const cookieStore = await cookies();
+  // Clear the session with the same attributes it was set with so browsers
+  // remove it reliably, and clear the CSRF cookie too.
   cookieStore.delete("session");
+  cookieStore.delete(CSRF_COOKIE);
   redirect("/");
 }
+
+/**
+ * Read the CSRF token from the request header (for non-action fetches/routes).
+ * Returns null when absent; callers should reject on null for state changes.
+ */
+export function getCsrfFromHeader(value: string | string[] | null | undefined): string | null {
+  if (!value) return null;
+  return Array.isArray(value) ? value[0] ?? null : value;
+}
+
+export { CSRF_HEADER, SESSION_MAX_AGE_SECONDS, SessionError };

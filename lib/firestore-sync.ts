@@ -38,10 +38,7 @@ function attachConnectivity(setStatus: (s: SyncStatus) => void): Unsubscribe {
   };
 }
 
-function makeSubscription(
-  snapshotUnsubscribe: Unsubscribe,
-  onError: (err: Error) => void
-): SyncSubscription {
+function makeSubscription(snapshotUnsubscribe: Unsubscribe): SyncSubscription {
   let status: SyncStatus = "connecting";
   const connectionUnsub = attachConnectivity((s) => {
     status = s;
@@ -95,7 +92,7 @@ export function subscribePackages(
       }
     }
   );
-  return makeSubscription(unsubscribe, onError ?? (() => {}));
+  return makeSubscription(unsubscribe);
 }
 
 /**
@@ -119,7 +116,7 @@ export function subscribeCustomerBookings(
     },
     onError ?? (() => {})
   );
-  return makeSubscription(unsubscribe, onError ?? (() => {}));
+  return makeSubscription(unsubscribe);
 }
 
 export function subscribeBooking(
@@ -135,5 +132,5 @@ export function subscribeBooking(
     },
     onError ?? (() => {})
   );
-  return makeSubscription(unsubscribe, onError ?? (() => {}));
+  return makeSubscription(unsubscribe);
 }
