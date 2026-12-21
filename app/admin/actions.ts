@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import crypto from "crypto";
 import { getDb, nowSec } from "@/lib/db";
+import { firebaseConfig, initializeFirebase, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail, getIdToken } from "@/lib/firebase";
 import { requireAdmin, requireRole } from "@/lib/roles";
 import { changeBookingStatus } from "@/lib/booking";
 import { logAudit, createNotification } from "@/lib/audit";

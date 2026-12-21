@@ -2,7 +2,14 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import crypto from "crypto";
 import { getDb, nowSec } from "./db";
-import { firebaseConfig, initializeFirebase, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail, getIdToken } from "./firebase";
+import {
+  initializeFirebase,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  signOut,
+  sendPasswordResetEmail,
+  getIdToken,
+} from "./firebase";
 
 export type Role = "SUPER_ADMIN" | "ADMIN" | "STAFF" | "TRAVEL_AGENT" | "CUSTOMER";
 
@@ -50,8 +57,8 @@ export interface FirebaseUser {
   photoURL: string | null;
   phoneNumber: string | null;
   metadata: {
-    creationTime: string;
-    lastSignInTime: string;
+    creationTime?: string;
+    lastSignInTime?: string;
   };
   refreshToken: string | null;
 }
@@ -194,39 +201,6 @@ export async function registerUser(
   return user;
 }
 
-export async function verifyUser(email: string, password: string): Promise<User | null> {
-  // Try SQLite first (existing backend)
-  const sqlUser = verifyUserSQLite(email, password);
-  if (sqlUser) return sqlUser;
-
-  // Try Firebase (new backend integration)
-  const firebaseResult = await signInWithFirebase(email, password);
-  if (firebaseResult.user) {
-    // Convert Firebase user to our User type
-    return {
-      id: firebaseResult.user.uid,
-      name: firebaseResult.user.displayName || email.split("@")[0] || "Owner",
-      email: firebaseResult.user.email || email,
-      passwordHash: "",
-      role: "ADMIN", // Owner role by default
-      status: "ACTIVE",
-      phone: null,
-      address: null,
-      avatar: null,
-      createdAt: Date.now() / 1000,
-      updatedAt: Date.now() / 1000,
-    };
-  }
-
-  return null;
-}
-
-/**
- * Verify user credentials via SQLite (existing method)
- * @param email User email
- * @param password User password
- * @returns User object or null
- */
 function verifyUserSQLite(email: string, password: string): User | null {
   const row = getDb().prepare("SELECT * FROM users WHERE email = ?").get(email) as User | undefined;
   if (!row) return null;
@@ -236,6 +210,15 @@ function verifyUserSQLite(email: string, password: string): User | null {
   if (hash.length !== computed.length) return null;
   if (!crypto.timingSafeEqual(Buffer.from(hash, "hex"), Buffer.from(computed, "hex"))) return null;
   return row;
+}
+
+export async function verifyUser(email: string, password: string): Promise<User | null> {
+  // SQLite remains the authoritative identity store for the website.
+  // Firebase Authentication is the shared identity provider used by the
+  // website and the Android app; a Firebase-only account is NOT promoted to
+  // an admin here and cannot be used until a Firebase UID mapping and a
+  // non-default role are recorded (see lib/firebase-sync.ts).
+  return verifyUserSQLite(email, password);
 }
 
 export async function getUserById(id: string): Promise<User | null> {
@@ -255,9 +238,6 @@ export async function getSessionUser(): Promise<User | null> {
     const user = await getUserById(id);
     if (user && user.status === "ACTIVE") return user;
 
-    // Try Firebase - check if user exists in our system with Firebase UID
-    // If session contains Firebase uid, we can still authenticate
-    // For now, return null if not in SQLite
     return null;
   } catch {
     return null;
@@ -342,7 +322,7 @@ export function getPhotoURL(user: User | null): string | null {
 
 /**
  * Sign in action for website login
- * Tries both SQLite and Firebase authentication
+ * Website authentication uses SQLite as the authoritative identity store.
  */
 export async function loginAction(formData: FormData) {
   "use server";
@@ -354,7 +334,7 @@ export async function loginAction(formData: FormData) {
     redirect("/login?error=1");
   }
 
-  // Try authentication (SQLite + Firebase)
+  // SQLite is the authoritative website identity store.
   const user = await verifyUser(email, password);
 
   if (!user) {
@@ -437,8 +417,8 @@ export async function registerAction(formData: FormData) {
 export async function logoutAction() {
   "use server";
 
-  // Sign out from Firebase
-  await firebaseSignOut();
+  // Firebase clients must also call signOut() in their own session; the
+  // server cookie is authoritative for website sessions.
 
   // Clear session cookie
   const cookieStore = await cookies();
