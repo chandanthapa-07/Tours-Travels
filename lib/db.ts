@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS users (
   phone TEXT,
   address TEXT,
   avatar TEXT,
+  firebaseUid TEXT,
   createdAt INTEGER NOT NULL,
   updatedAt INTEGER NOT NULL
 );
@@ -293,10 +294,30 @@ function seed() {
   }
 }
 
+/**
+ * Idempotent, additive migrations for existing databases. Safe to run on every
+ * startup: each step checks current schema before changing anything. Never
+ * rewrites or drops existing rows/columns beyond adding the nullable firebaseUid.
+ */
+function runMigrations(db: DatabaseSync): void {
+  const columns = db
+    .prepare("PRAGMA table_info(users)")
+    .all() as { name: string }[];
+  if (!columns.some((c) => c.name === "firebaseUid")) {
+    db.exec("ALTER TABLE users ADD COLUMN firebaseUid TEXT");
+  }
+  // Unique index only over non-null UIDs so many NULLs are allowed, but a given
+  // Firebase UID can map to at most one SQLite account.
+  db.exec(
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_firebaseUid ON users(firebaseUid) WHERE firebaseUid IS NOT NULL",
+  );
+}
+
 export function getDb(): DatabaseSync {
   if (singleton) return singleton;
   const db = new DatabaseSync(DB_PATH);
   db.exec(SCHEMA);
+  runMigrations(db);
   singleton = db;
   seed();
   return db;

@@ -154,3 +154,40 @@ Modified:
 - `.env.example` (Firebase vars)
 - `package.json` (`test:rules` script; `firebase` runtime dependency)
 - `lib/firebase.ts` was the prior stub (see created)
+---
+
+## 9. CRITICAL SECURITY & AUTH REPAIR (post-audit) — STATUS
+
+See the chat report. Summary of changes in this phase:
+
+- Signed HMAC-SHA256 sessions (`lib/session.ts`), CSRF double-submit (`lib/csrf.ts`),
+  hardened middleware, secure cookie flags, DB-resolved roles.
+- Firebase Admin SDK server token verification (`lib/firebase-admin-token.ts`,
+  re-exported via `lib/firebase-token.ts`) enforcing aud/iss/exp/iat/uid; typed
+  Firebase authz helpers in `lib/roles.ts`.
+- Idempotent `firebaseUid` SQLite migration (nullable, unique non-null index).
+- Atomic Firestore writes via transactions with scoped idempotency keys,
+  request fingerprints, and duplicate/slug lock documents.
+- Rewritten `firestore.rules`: no client booking create/history/payment/ownership
+  edits, no client package delete, single events subcollection, users cannot
+  change role/status/firebaseUid, default deny.
+- `firebase.json` (named-DB array form) + deploy script with ID verification,
+  rules/index separation, dry-run, and wrong-DB guard.
+- `lib/firestore-sync.ts`: auth-aware cleanup, session-derived identity,
+  error classification, stable dedupe.
+- Tests: `tests/session.test.ts`, `tests/firebase-authz.test.ts`,
+  `tests/firestore-sync.test.ts`, expanded `tests/rules.test.ts`.
+
+### Test results (this environment)
+- Source typecheck: 0 errors. (15 total errors are pre-existing in
+  `tests/flow.test.ts` / `tests/platform.test.ts`, baseline-identical.)
+- ESLint on changed files: clean.
+- Build: compiles (excluding the pre-existing test type errors).
+- `npm test`: 29 pass, 9 fail (pre-existing `node:sqlite` unavailable on Node 20),
+  15 skipped (Firestore emulator/`@firebase/rules-unit-testing` not installable offline).
+  Rules and live token verification are NOT executed — see blockers.
+
+### Not done / blocked
+- No deploy performed. No Firebase credentials available. Rules and live token
+  verification require the emulator/real project and were not executed.
+- Account linking (verified dual-ownership) is documented but NOT implemented.

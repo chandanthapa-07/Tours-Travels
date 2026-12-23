@@ -77,6 +77,20 @@ export function createSessionToken(userId: string, nowMs: number = Date.now()): 
   return `${body}.${sig}`;
 }
 
+/**
+ * Mint a session token with an explicit expiry (seconds). Used by tests and
+ * administrative invalidation; still signed with SESSION_SECRET.
+ */
+export function createSessionTokenWithExpiry(userId: string, expiresInSeconds: number, nowMs: number = Date.now()): string {
+  assertSecretUsable();
+  const secret = getSecret();
+  const iat = Math.floor(nowMs / 1000);
+  const exp = iat + expiresInSeconds;
+  const payload: SessionPayload = { uid: userId, iat, exp };
+  const body = Buffer.from(JSON.stringify(payload)).toString(ENCODING);
+  return `${body}.${sign(body, secret)}`;
+}
+
 export type VerifyResult =
   | { ok: true; userId: string; expiresAt: number }
   | { ok: false; reason: string };

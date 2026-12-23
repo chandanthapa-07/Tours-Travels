@@ -4,13 +4,14 @@ import crypto from "crypto";
 import { getDb, nowSec } from "./db";
 import { initializeFirebase } from "./firebase";
 import {
-  createSessionToken,
+  createSessionToken as createSignedSessionToken,
   verifySessionToken,
   sessionCookieOptions,
   SessionError,
   SESSION_MAX_AGE_SECONDS,
+  SESSION_COOKIE,
 } from "./session";
-import { CSRF_COOKIE, CSRF_HEADER, verifyCsrf, issueCsrfCookie } from "./csrf";
+import { CSRF_COOKIE, CSRF_HEADER, issueCsrfCookie } from "./csrf";
 
 export type Role = "SUPER_ADMIN" | "ADMIN" | "STAFF" | "TRAVEL_AGENT" | "CUSTOMER";
 
@@ -170,11 +171,7 @@ export async function getSessionUser(): Promise<User | null> {
  * NOT included: authorization always re-reads the role from SQLite.
  */
 export function createSessionToken(user: User): string {
-  return createSessionTokenForUserId(user.id);
-}
-
-export function createSessionTokenForUserId(userId: string): string {
-  return createSessionToken(userId);
+  return createSignedSessionToken(user.id);
 }
 
 /**
@@ -272,6 +269,8 @@ export async function loginAction(formData: FormData) {
 
   const cookieStore = await cookies();
   cookieStore.set("session", createSessionToken(user), sessionCookieOptions());
+  const csrf = issueCsrfCookie();
+  cookieStore.set(csrf.name, csrf.value, csrf.options);
 
   // Redirect based on role
   if (user.role === "CUSTOMER") {
@@ -305,7 +304,9 @@ export async function registerAction(formData: FormData) {
   try {
     const user = await registerUser(name, email, password);
     const cookieStore = await cookies();
-    cookieStore.set("session", createSessionToken(user), { httpOnly: true, path: "/" });
+    cookieStore.set("session", createSessionToken(user), sessionCookieOptions());
+    const csrf = issueCsrfCookie();
+    cookieStore.set(csrf.name, csrf.value, csrf.options);
     redirect("/dashboard");
   } catch {
     redirect("/register?error=1");

@@ -1,65 +1,20 @@
-import { getApps, initializeApp, type FirebaseApp } from "firebase/app";
-
-// Server-side ID token verification.
-// Uses the Firebase Auth REST API with the Web API key so that no service
-// account credentials are required or shipped to the frontend.
-// If a service account is supplied via GOOGLE_APPLICATION_CREDENTIALS the
-// Admin SDK path can be used instead; the REST path is the default here.
-
-const config = {
-  apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
-  projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID,
-};
-
-export class AuthVerificationError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "AuthVerificationError";
-  }
-}
-
-let app: FirebaseApp | null = null;
-
 /**
- * Verify a Firebase ID token. Returns decoded claims or null.
- * Throws AuthVerificationError on misconfiguration.
+ * Server-side Firebase ID-token verification (single entry point).
+ *
+ * Delegates to the Firebase Admin SDK verifier in ./firebase-admin-token, which
+ * performs real cryptographic signature validation and enforces the Bookingnear
+ * project/issuer. The previous Identity Toolkit REST approach has been removed
+ * because it relied on an endpoint whose claim coverage is harder to guarantee
+ * and could be misconfigured.
+ *
+ * Never call this from a client bundle. It imports "server-only".
  */
-export async function verifyIdToken(
-  idToken: string | null | undefined
-): Promise<DecodedIdToken | null> {
-  if (!idToken) return null;
-  const apiKey = config.apiKey;
-  const projectId = config.projectId;
-  if (!apiKey || !projectId) throw new AuthVerificationError("Firebase config missing");
+export {
+  verifyFirebaseIdToken as verifyIdToken,
+  FirebaseAuthError,
+  EXPECTED_PROJECT_ID,
+  EXPECTED_ISSUER,
+  type VerifiedFirebaseIdentity,
+} from "./firebase-admin-token";
 
-  const url = `https://identitytoolkit.googleapis.com/v1/verify:checkIdToken?key=${encodeURIComponent(apiKey)}`;
-  const res = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ idToken }),
-    cache: "no-store",
-  });
-
-  if (!res.ok) {
-    const body = await res.json().catch(() => ({}));
-    throw new AuthVerificationError(body?.error?.message || "Invalid ID token");
-  }
-  const data = (await res.json()) as DecodedIdToken;
-  if (data.firebase?.sign_in_provider !== "password" && data.firebase?.sign_in_provider !== "custom") {
-    // Allow any provider but log the provider for auditing.
-    void data.firebase?.sign_in_provider;
-  }
-  if (data.auth_time === undefined) throw new AuthVerificationError("Token missing auth time");
-  return data;
-}
-
-export interface DecodedIdToken {
-  uid: string;
-  email?: string;
-  email_verified?: boolean;
-  auth_time: number;
-  iat: number;
-  exp: number;
-  firebase?: { sign_in_provider?: string; identities?: Record<string, unknown[]> };
-  [key: string]: unknown;
-}
+export type { DecodedIdToken } from "firebase-admin/auth";

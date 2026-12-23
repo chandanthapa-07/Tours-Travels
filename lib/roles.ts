@@ -1,8 +1,14 @@
 import { redirect } from "next/navigation";
-import { getSessionUser, type Role, type User } from "./auth";
-export type { Role, User } from "./auth";
-export type { SafeUser } from "./auth";
-import { verifyIdToken } from "./firebase-token";
+import type { Role, User } from "./auth";
+// Type-only imports keep this module loadable in environments without node:sqlite.
+// Runtime access to the SQLite session helpers is done lazily inside the functions
+// that need it (server-only context).
+
+// Lazy runtime accessor to avoid a hard dependency on node:sqlite at import time.
+async function getSessionUserRuntime(): Promise<User | null> {
+  const { getSessionUser } = await import("./auth");
+  return getSessionUser();
+}
 
 const ADMIN_ROLES: Role[] = ["SUPER_ADMIN", "ADMIN"];
 const STAFF_ROLES: Role[] = ["SUPER_ADMIN", "ADMIN", "STAFF"];
@@ -19,11 +25,11 @@ export function isAgent(role: Role) {
 }
 
 export async function getSessionUserWithToken(): Promise<User | null> {
-  return getSessionUser();
+  return getSessionUserRuntime();
 }
 
 export async function requireUser(): Promise<User> {
-  const user = await getSessionUser();
+  const user = await getSessionUserRuntime();
   if (!user) redirect("/login");
   return user;
 }
@@ -31,7 +37,7 @@ export async function requireUser(): Promise<User> {
 export async function requireRole(roles: Role[]): Promise<User>;
 export async function requireRole(roles: Role[], user: User): Promise<User>;
 export async function requireRole(roles: Role[], user?: User): Promise<User> {
-  const resolved = user ?? (await getSessionUser());
+  const resolved = user ?? (await getSessionUserRuntime());
   if (!resolved) redirect("/login");
   if (!roles.includes(resolved.role)) redirect("/dashboard");
   return resolved;
@@ -79,33 +85,106 @@ export function canAccessAuditLog(user: User) {
   return user.role === "SUPER_ADMIN" || user.role === "ADMIN";
 }
 
+// ---------------------------------------------------------------------------
+// Firebase (shared website/Android) authorization helpers.
+//
+// These require a verified Firebase ID token and resolve the authoritative
+// role from Firestore users/{uid}. They fail closed: missing mappings, invalid
+// roles, inactive accounts, and verification/infrastructure failures all deny.
+// ---------------------------------------------------------------------------
+
+export type FirebaseAuthFailureCode =
+  | "unauthorized" // 401: missing/invalid/expired token
+  | "forbidden" // 403: valid identity, insufficient role
+  | "unavailable"; // 503: auth infrastructure / mapping lookup failure
+
+export class FirebaseAuthorizationError extends Error {
+  constructor(
+    message: string,
+    public status: 401 | 403 | 503,
+    public code: FirebaseAuthFailureCode,
+    public detail?: string,
+  ) {
+    super(message);
+    this.name = "FirebaseAuthorizationError";
+  }
+}
+
+export interface FirebasePrincipal {
+  uid: string;
+  role: Role;
+  status: string;
+  email: string | null;
+  provider: string | null;
+}
+
+export type FirebaseVerifyResult =
+  | { ok: true; principal: FirebasePrincipal }
+  | { ok: false; status: 401 | 403 | 503; code: FirebaseAuthFailureCode; message: string };
+
 /**
- * Verify a Firebase ID token issued to a browser/Android client and resolve the
- * user's database role. Privileged server endpoints MUST call this instead of
- * trusting any client-supplied role claim.
+ * Verify the bearer token and resolve the Firestore role mapping.
+ * Returns a discriminated result so callers can map to HTTP status codes
+ * without conflating "no mapping" (401/403) with "Firestore unavailable" (503).
  */
-export async function requireRoleFromToken(
-  roles: Role[],
-  idToken: string | null | undefined
-): Promise<User> {
-  const user = await getSessionUserFromIdToken(idToken);
-  if (!user) throw new Error("Unauthorized");
-  if (!roles.includes(user.role)) throw new Error("Forbidden");
+export async function verifyFirebaseRequest(
+  idToken: string | null | undefined,
+): Promise<FirebaseVerifyResult> {
+  if (!idToken) {
+    return { ok: false, status: 401, code: "unauthorized", message: "Missing authentication token." };
+  }
+  let principal: FirebasePrincipal;
+  try {
+    const { verifyRequestToken } = await import("./firestore-service");
+    principal = await verifyRequestToken(idToken);
+  } catch (e) {
+    const code = (e as { code?: string })?.code;
+    // Firestore/infrastructure errors surface as unavailable; authz denials as forbidden.
+    if (code === "permission-denied" || code === "not-found" || code === "failed-precondition") {
+      // A missing/invalid mapping or rules denial: treat as unauthenticated/forbidden.
+      return { ok: false, status: 401, code: "unauthorized", message: "Authentication or mapping invalid." };
+    }
+    return { ok: false, status: 503, code: "unavailable", message: "Authorization service unavailable." };
+  }
+  return { ok: true, principal };
+}
+
+export async function requireFirebaseUser(
+  idToken: string | null | undefined,
+): Promise<FirebasePrincipal> {
+  const res = await verifyFirebaseRequest(idToken);
+  if (!res.ok) throw new FirebaseAuthorizationError(res.message, res.status, res.code);
+  return res.principal;
+}
+
+export async function requireFirebaseRole(
+  idToken: string | null | undefined,
+  allowedRoles: Role[],
+): Promise<FirebasePrincipal> {
+  const user = await requireFirebaseUser(idToken);
+  if (!allowedRoles.includes(user.role)) {
+    throw new FirebaseAuthorizationError("Insufficient permissions.", 403, "forbidden");
+  }
   return user;
 }
 
-async function getSessionUserFromIdToken(
-  idToken: string | null | undefined
-): Promise<User | null> {
-  if (!idToken) return null;
-  const claims = await verifyIdToken(idToken);
-  if (!claims?.uid) return null;
-  const { getDb } = await import("./db");
-  const row = getDb()
-    .prepare("SELECT * FROM users WHERE firebaseUid = ?")
-    .get(claims.uid as string) as
-    | (User & { firebaseUid?: string })
-    | undefined;
-  if (!row || row.status !== "ACTIVE") return null;
-  return row;
+export async function requireFirebaseAdmin(
+  idToken: string | null | undefined,
+): Promise<FirebasePrincipal> {
+  return requireFirebaseRole(idToken, ["SUPER_ADMIN", "ADMIN"]);
+}
+
+export async function requireFirebaseSuperAdmin(
+  idToken: string | null | undefined,
+): Promise<FirebasePrincipal> {
+  return requireFirebaseRole(idToken, ["SUPER_ADMIN"]);
+}
+
+// Legacy helper retained for compatibility but now delegates to the strict
+// verifier and resolves the Firestore mapping (never SQLite, never default).
+export async function requireRoleFromToken(
+  roles: Role[],
+  idToken: string | null | undefined,
+): Promise<FirebasePrincipal> {
+  return requireFirebaseRole(idToken, roles);
 }
