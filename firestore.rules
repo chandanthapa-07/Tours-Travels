@@ -1,0 +1,165 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---------------------------------------------------------------------------
+    // Helpers
+    // ---------------------------------------------------------------------------
+    function signedIn() {
+      return request.auth != null;
+    }
+    function uid() {
+      return request.auth.uid;
+    }
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(uid()));
+    }
+    function role() {
+      return userDoc().data.role;
+    }
+    function isActive() {
+      return signedIn() && userDoc().exists && userDoc().data.status == 'ACTIVE';
+    }
+    function isSuperAdmin() {
+      return signedIn() && role() == 'SUPER_ADMIN';
+    }
+    function isAdmin() {
+      return signedIn() && (role() == 'ADMIN' || role() == 'SUPER_ADMIN');
+    }
+    function isStaff() {
+      return signedIn() && (role() == 'STAFF' || isAdmin());
+    }
+    function isCustomer() {
+      return signedIn() && role() == 'CUSTOMER';
+    }
+    function isTravelAgent() {
+      return signedIn() && role() == 'TRAVEL_AGENT';
+    }
+
+    // ---------------------------------------------------------------------------
+    // users: self read; admins read all. Users may not change their own
+    // role, status, or firebaseUid. Role/status/firebaseUid are privileged and
+    // must only be changed via server/Admin SDK paths (denied to clients).
+    // ---------------------------------------------------------------------------
+    match /users/{userId} {
+      allow read: if signedIn() && (request.auth.uid == userId || isAdmin());
+      allow create: if false;
+      allow update: if signedIn()
+        && isActive()
+        && request.auth.uid == userId
+        && request.resource.data.role == resource.data.role
+        && request.resource.data.status == resource.data.status
+        && (!('firebaseUid' in request.resource.data) || request.resource.data.firebaseUid == resource.data.firebaseUid);
+      allow delete: if false;
+    }
+
+    // ---------------------------------------------------------------------------
+    // packages: public read of published/unarchived; admin writes.
+    // Client delete is denied; deletion is a privileged server/Admin SDK action
+    // (the server verifies no bookings reference the package).
+    // ---------------------------------------------------------------------------
+    match /packages/{packageId} {
+      function readableByPublic() {
+        return resource.data.published == 1 && resource.data.archived != 1;
+      }
+      allow read: if signedIn() ? (isAdmin() || readableByPublic()) : readableByPublic();
+      allow create: if isAdmin();
+      allow update: if isAdmin()
+        && request.resource.data.keys().hasOnly([
+          'name','slug','destinationId','shortDescription','description','coverImage',
+          'durationDays','durationNights','adultPricePaise','childPricePaise','currency',
+          'maxParticipants','minParticipants','accommodation','transportation','meals',
+          'inclusions','exclusions','itinerary','cancellationPolicy','featured','published',
+          'archived','sqliteId','createdAt','updatedAt'
+        ])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0;
+      // No client delete. Package deletion is server/Admin-SDK only, guarded by
+      // the service layer checking real booking references.
+      allow delete: if false;
+    }
+
+    // ---------------------------------------------------------------------------
+    // bookings
+    //   - Read: admins all; staff assigned only; customers/agents own only.
+    //   - Create: DENIED for all clients. Booking creation is a trusted server /
+    //             Admin SDK operation (transactional, price computed server-side).
+    //   - Update: tightly scoped fields per role; no history/payment/ownership
+    //             edits by non-admins.
+    //   - Delete: denied.
+    // ---------------------------------------------------------------------------
+    match /bookings/{bookingId} {
+      function ownedByCustomer() {
+        return resource.data.customerId == uid();
+      }
+
+      allow read: if isActive() && (
+        isAdmin()
+        || (isStaff() && resource.data.assignedStaffId == uid())
+        || (isCustomer() || isTravelAgent()) && ownedByCustomer()
+      );
+
+      // No client-side booking creation. Trusted server endpoints (Admin SDK)
+      // create bookings with computed prices and history.
+      allow create: if false;
+
+      allow update: if isActive() && (
+        isAdmin()
+        || (isStaff()
+            && resource.data.assignedStaffId == uid()
+            && request.resource.data.diff(resource.data).affectedKeys()
+                .hasOnly(['status','updatedAt','adminNote'])
+            && request.resource.data.status in ['UNDER_REVIEW','CONFIRMED','REJECTED','CANCELLATION_REQUESTED','CANCELLED']
+            && request.resource.data.status != resource.data.status)
+        || ((isCustomer() || isTravelAgent()) && ownedByCustomer()
+            && request.resource.data.diff(resource.data).affectedKeys()
+                .hasOnly(['status','updatedAt'])
+            && request.resource.data.status == 'CANCELLATION_REQUESTED'
+            && request.resource.data.status != resource.data.status
+            && resource.data.status in ['PENDING','CONFIRMED'])
+      );
+
+      allow delete: if false;
+    }
+
+    // ---------------------------------------------------------------------------
+    // Booking events: single consistent model — subcollection
+    // bookings/{bookingId}/events/{eventId}. Append-only; clients cannot write.
+    // Read: admins all; staff assigned; owner of the booking.
+    // ---------------------------------------------------------------------------
+    match /bookings/{bookingId}/events/{eventId} {
+      function bookingRef() {
+        return get(/databases/$(database)/documents/bookings/$(bookingId));
+      }
+      allow read: if isActive() && (
+        isAdmin()
+        || (isStaff() && bookingRef().data.assignedStaffId == uid())
+        || (isCustomer() || isTravelAgent()) && bookingRef().data.customerId == uid()
+      );
+      allow create: if false;
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // ---------------------------------------------------------------------------
+    // Internal collections: never client-writable/readable.
+    // ---------------------------------------------------------------------------
+    match /bookingLocks/{lockId} {
+      allow read, write: if false;
+    }
+    match /packageSlugLocks/{slug} {
+      allow read, write: if false;
+    }
+    match /idempotency/{key} {
+      allow read, write: if false;
+    }
+
+    // ---------------------------------------------------------------------------
+    // Default deny for all unmatched paths.
+    // ---------------------------------------------------------------------------
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
